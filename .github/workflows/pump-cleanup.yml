@@ -1,0 +1,71 @@
+name: PUMP Test File Cleanup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Preview cleanup targets
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "PUMP V56.0 CLEANUP PREVIEW"
+          echo "========================"
+
+          test -f index.html
+          test -f README.md
+          test -f sanno-title-v40.jpg
+          test -d .github/workflows
+          test -d supabase/functions
+
+          git ls-files | grep -E '^(pump-security-test05|pump-v56-0(-[a-z0-9-]+)?-test|sanno-v55-[34567](-[a-z0-9-]+)?-test)\.html$' | sort > /tmp/cleanup-targets.txt
+
+          COUNT=$(wc -l < /tmp/cleanup-targets.txt)
+          HASH=$(sha256sum /tmp/cleanup-targets.txt | cut -d ' ' -f1)
+
+          echo "DELETE CANDIDATES:"
+          cat /tmp/cleanup-targets.txt
+
+          echo "========================"
+          echo "TARGET COUNT: $COUNT"
+          echo "TARGET LIST SHA256: $HASH"
+          echo "PRODUCTION HTML SHA256:"
+          sha256sum index.html
+
+          {
+            echo "## PUMP Cleanup Preview"
+            echo ""
+            echo "Target count: $COUNT"
+            echo ""
+            echo "Target list SHA256: $HASH"
+            echo ""
+            echo '```text'
+            cat /tmp/cleanup-targets.txt
+            echo '```'
+            echo ""
+            echo "Protected files verified."
+            echo "No files deleted."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$COUNT" -ne 40 ]; then
+            echo "STOP: Unexpected target count."
+            exit 1
+          fi
+
+          echo "PREVIEW PASSED"
+          echo "NO FILES DELETED"
