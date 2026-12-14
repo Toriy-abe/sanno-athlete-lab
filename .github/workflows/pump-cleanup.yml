@@ -2,12 +2,17 @@ name: PUMP Test File Cleanup
 
 on:
   workflow_dispatch:
+    inputs:
+      confirmation:
+        description: 'Enter DELETE-40 to confirm'
+        required: true
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  preview:
+  cleanup:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -17,15 +22,18 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
-          persist-credentials: false
 
-      - name: Preview cleanup targets
+      - name: Delete verified test files
         shell: bash
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           set -euo pipefail
 
-          echo "PUMP V56.0 CLEANUP PREVIEW"
-          echo "========================"
+          if [ "$CONFIRMATION" != "DELETE-40" ]; then
+            echo "STOP: Confirmation mismatch."
+            exit 1
+          fi
 
           test -f index.html
           test -f README.md
@@ -33,39 +41,108 @@ jobs:
           test -d .github/workflows
           test -d supabase/functions
 
-          git ls-files | grep -E '^(pump-security-test05|pump-v56-0(-[a-z0-9-]+)?-test|sanno-v55-[34567](-[a-z0-9-]+)?-test)\.html$' | sort > /tmp/cleanup-targets.txt
+          test -z "$(git status --porcelain)"
 
-          COUNT=$(wc -l < /tmp/cleanup-targets.txt)
-          HASH=$(sha256sum /tmp/cleanup-targets.txt | cut -d ' ' -f1)
+          BEFORE=$(sha256sum index.html | cut -d ' ' -f1)
 
-          echo "DELETE CANDIDATES:"
-          cat /tmp/cleanup-targets.txt
+          cat > /tmp/approved-targets.txt <<'EOF'
+          pump-security-test05.html
+          pump-v56-0-fix1-lite-test.html
+          pump-v56-0-fix2-test.html
+          pump-v56-0-fix3-test.html
+          pump-v56-0-fix4-test.html
+          pump-v56-0-fix5-test.html
+          pump-v56-0-fix6-test.html
+          pump-v56-0-fix7-test.html
+          pump-v56-0-fix8-test.html
+          pump-v56-0-rc1-test.html
+          pump-v56-0-test.html
+          sanno-v55-3-fix3-ui-test.html
+          sanno-v55-3-fix4-ui-test.html
+          sanno-v55-3-fix6-ui-test.html
+          sanno-v55-3-fix7-ui-test.html
+          sanno-v55-3-ui-test.html
+          sanno-v55-4-fix1-ui-test.html
+          sanno-v55-4-ui-test.html
+          sanno-v55-5-fix1-ui-test.html
+          sanno-v55-5-fix2-ui-test.html
+          sanno-v55-5-ui-test.html
+          sanno-v55-6-fix1-art-test.html
+          sanno-v55-6-fix2-art-test.html
+          sanno-v55-6-fix3-art-test.html
+          sanno-v55-6-fix4-art-test.html
+          sanno-v55-6-fix5-art-test.html
+          sanno-v55-7-fix1-test.html
+          sanno-v55-7-fix10-test.html
+          sanno-v55-7-fix11-test.html
+          sanno-v55-7-fix12-test.html
+          sanno-v55-7-fix14-test.html
+          sanno-v55-7-fix15-test.html
+          sanno-v55-7-fix16-test.html
+          sanno-v55-7-fix3-test.html
+          sanno-v55-7-fix4-test.html
+          sanno-v55-7-fix5-test.html
+          sanno-v55-7-fix6-test.html
+          sanno-v55-7-fix7-test.html
+          sanno-v55-7-fix8-test.html
+          sanno-v55-7-test.html
+          EOF
 
-          echo "========================"
-          echo "TARGET COUNT: $COUNT"
-          echo "TARGET LIST SHA256: $HASH"
-          echo "PRODUCTION HTML SHA256:"
-          sha256sum index.html
+          sort -u /tmp/approved-targets.txt -o /tmp/approved-targets.txt
+
+          COUNT=$(wc -l < /tmp/approved-targets.txt)
+          test "$COUNT" -eq 40
+
+          git ls-files | grep -E '^(pump-security-test05|pump-v56-0(-[a-z0-9-]+)?-test|sanno-v55-[34567](-[a-z0-9-]+)?-test)\.html$' | sort > /tmp/current-targets.txt
+
+          diff -u /tmp/approved-targets.txt /tmp/current-targets.txt
+
+          while IFS= read -r FILE; do
+            test "$FILE" != "index.html"
+            test -f "$FILE"
+            git ls-files --error-unmatch -- "$FILE" > /dev/null
+          done < /tmp/approved-targets.txt
+
+          while IFS= read -r FILE; do
+            git rm -- "$FILE"
+          done < /tmp/approved-targets.txt
+
+          git diff --cached --name-only --diff-filter=D | sort > /tmp/deleted-targets.txt
+
+          diff -u /tmp/approved-targets.txt /tmp/deleted-targets.txt
+
+          test -z "$(git diff --cached --name-only --diff-filter=ACMRTUXB)"
+
+          AFTER=$(sha256sum index.html | cut -d ' ' -f1)
+
+          test "$BEFORE" = "$AFTER"
+
+          test -f README.md
+          test -f sanno-title-v40.jpg
+          test -d .github/workflows
+          test -d supabase/functions
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git commit -m "Remove 40 verified PUMP test HTML files"
+
+          git push origin HEAD:main
 
           {
-            echo "## PUMP Cleanup Preview"
+            echo "## PUMP Cleanup Complete"
             echo ""
-            echo "Target count: $COUNT"
-            echo ""
-            echo "Target list SHA256: $HASH"
+            echo "Deleted files: 40"
+            echo "Production HTML unchanged: PASS"
+            echo "Protected files unchanged: PASS"
+            echo "Database accessed: NO"
+            echo "Production SHA256: $AFTER"
             echo ""
             echo '```text'
-            cat /tmp/cleanup-targets.txt
+            cat /tmp/deleted-targets.txt
             echo '```'
             echo ""
-            echo "Protected files verified."
-            echo "No files deleted."
+            echo "CLEANUP PASSED"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$COUNT" -ne 40 ]; then
-            echo "STOP: Unexpected target count."
-            exit 1
-          fi
-
-          echo "PREVIEW PASSED"
-          echo "NO FILES DELETED"
+          echo "CLEANUP PASSED"
